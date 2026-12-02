@@ -69,7 +69,13 @@ def format_change_long(chg: Change) -> str:
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="clippy",
-        description="Liest `git status --porcelain=v2` von stdin und gibt die Änderungen formatiert aus.",
+        description="Formatiert standardmäßig `git status --porcelain=v2` von stdin; "
+        "mit --raw wird beliebiger Text unverändert verarbeitet.",
+    )
+    parser.add_argument(
+        "--raw",
+        action="store_true",
+        help="Behandelt stdin als beliebigen Text statt als Git-Status.",
     )
     parser.add_argument(
         "-o",
@@ -77,26 +83,27 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=("short", "long"),
         default="short",
         help="Ausgabeformat: 'short' für eine kompakte Zeile pro Änderung, "
-        "'long' für einen ausführlichen Block pro Änderung (Standard: long).",
+        "'long' für einen ausführlichen Block pro Änderung (Standard: short; "
+        "im Raw-Modus ignoriert).",
     )
     parser.add_argument(
         "-p",
         "--path",
         metavar="REGEX",
-        help="Optionaler Regex, um nur Änderungen an Pfaden auszugeben, die auf den Regex passen. "
-        "Bei Umbenennungen wird der ursprüngliche Pfad ebenfalls berücksichtigt.",
+        help="Optionaler Regex, um Git-Pfade oder im Raw-Modus passende Zeilen auszugeben. "
+        "Bei Git-Umbenennungen wird auch der ursprüngliche Pfad berücksichtigt.",
     )
     parser.add_argument(
         "-i",
         "--ignore-case",
         action="store_true",
-        help="Ignoriert Groß-/Kleinschreibung beim Abgleich des Pfad-Regex.",
+        help="Ignoriert Groß-/Kleinschreibung beim Abgleich des Regex.",
     )
     parser.add_argument(
         "-s",
         "--save",
         action="store_true",
-        help="Speichert alle passenden Pfade durch Leerzeichen getrennt in der Zwischenablage.",
+        help="Kopiert passende Git-Pfade oder im Raw-Modus den ausgegebenen Text in die Zwischenablage.",
     )
     return parser.parse_args(argv)
 
@@ -161,10 +168,23 @@ def _matches_path(chg: Change, pattern: re.Pattern[str] | None) -> bool:
     return chg.record_type == "2" and bool(pattern.search(chg.original_path))
 
 
+def _filter_raw_text(text: str, pattern: re.Pattern[str] | None) -> str:
+    if pattern is None:
+        return text
+    return "".join(line for line in text.splitlines(keepends=True) if pattern.search(line))
+
+
 def main() -> None:
     args = _parse_args()
     pattern_flags = re.IGNORECASE if args.ignore_case else 0
     pattern = re.compile(args.path, pattern_flags) if args.path else None
+    if args.raw:
+        text = _filter_raw_text(sys.stdin.read(), pattern)
+        if args.save:
+            _copy_to_clipboard(text)
+        sys.stdout.write(text)
+        return
+
     changes = [change for change in parse(sys.stdin) if _matches_path(change, pattern)]
     if args.save:
         _copy_to_clipboard(" ".join(_quote_path_for_shell(change.path) for change in changes))
